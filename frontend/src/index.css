@@ -1,0 +1,41 @@
+@import "tailwindcss";
+
+/* Design tokens from UI_DESIGN.md — dark institutional terminal palette */
+@theme {
+  --color-canvas: #0b0e14;
+  --color-surface: #111622;
+  --color-elevated: #181f2e;
+  --color-hairline: #232c3d;
+  --color-primary: #e6edf3;
+  --color-secondary: #8b949e;
+  --color-accent: #38bdf8;
+  --color-gain: #22c55e;
+  --color-loss: #ef4444;
+  --color-warning: #f59e0b;
+
+  --font-sans: "Inter", -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas,
+    monospace;
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background-color: var(--color-canvas);
+    color: var(--color-primary);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  ::selection {
+    background-color: color-mix(in srgb, var(--color-accent) 30%, transparent);
+  }
+}
