@@ -14,6 +14,8 @@ EXPECTED_TABLES = {
     "ai_messages",
     "market_indices",
     "index_history",
+    "auth_sessions",
+    "auth_refresh_tokens",
 }
 
 
@@ -75,6 +77,16 @@ def test_naming_conventions_are_applied(db_engine: Engine) -> None:
     news_fks = inspector.get_foreign_keys("news_filings")
     assert news_fks[0]["options"].get("ondelete") == "SET NULL"
 
+    auth_session_fks = inspector.get_foreign_keys("auth_sessions")
+    assert auth_session_fks[0]["name"] == "fk_auth_sessions_user_id_users"
+    assert auth_session_fks[0]["options"].get("ondelete") == "CASCADE"
+
+    auth_token_fks = inspector.get_foreign_keys("auth_refresh_tokens")
+    assert auth_token_fks[0]["name"] == (
+        "fk_auth_refresh_tokens_session_id_auth_sessions"
+    )
+    assert auth_token_fks[0]["options"].get("ondelete") == "CASCADE"
+
 
 def test_expected_indexes_exist(db_engine: Engine) -> None:
     inspector = inspect(db_engine)
@@ -107,3 +119,21 @@ def test_expected_indexes_exist(db_engine: Engine) -> None:
         "ix_index_history_index_id",
         "ix_index_history_trade_date",
     } <= index_history_indexes
+
+    auth_session_indexes = {
+        index["name"] for index in inspector.get_indexes("auth_sessions")
+    }
+    assert {
+        "ix_auth_sessions_user_id",
+        "ix_auth_sessions_expires_at",
+        "ix_auth_sessions_idle_expires_at",
+    } <= auth_session_indexes
+
+    auth_token_indexes = {
+        index["name"] for index in inspector.get_indexes("auth_refresh_tokens")
+    }
+    assert {
+        "ix_auth_refresh_tokens_session_id",
+        "ix_auth_refresh_tokens_expires_at",
+        "uq_auth_refresh_tokens_active_session",
+    } <= auth_token_indexes

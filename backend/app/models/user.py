@@ -9,6 +9,7 @@ from app.db.base import Base, TimestampMixin
 
 if TYPE_CHECKING:
     from app.models.ai_conversation import AIConversation
+    from app.models.auth_session import AuthSession
     from app.models.price_alert import PriceAlert
     from app.models.watchlist import Watchlist
 
@@ -41,6 +42,11 @@ class User(TimestampMixin, Base):
         passive_deletes=True,
     )
     ai_conversations: Mapped[list[AIConversation]] = relationship(
+        back_populates="user",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+    auth_sessions: Mapped[list[AuthSession]] = relationship(
         back_populates="user",
         cascade="all, delete-orphan",
         passive_deletes=True,

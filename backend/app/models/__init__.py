@@ -6,6 +6,7 @@ Alembic autogenerate and ``Base.metadata.create_all`` see the full schema.
 
 from app.db.base import Base
 from app.models.ai_conversation import AIConversation, AIMessage
+from app.models.auth_session import AuthRefreshToken, AuthSession
 from app.models.company import Company
 from app.models.enums import AlertCondition, Exchange, MessageRole, NewsCategory
 from app.models.market_index import IndexHistory, MarketIndex
@@ -19,6 +20,8 @@ __all__ = [
     "AIConversation",
     "AIMessage",
     "AlertCondition",
+    "AuthRefreshToken",
+    "AuthSession",
     "Base",
     "Company",
     "Exchange",

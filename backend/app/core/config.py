@@ -3,7 +3,7 @@ from ipaddress import IPv4Address, IPv6Address
 import re
 from urllib.parse import urlsplit
 
-from pydantic import Field, SecretStr, ValidationInfo, field_validator
+from pydantic import Field, SecretStr, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Clearly fake development-only fallback. Non-development environments must
@@ -185,6 +185,10 @@ class Settings(BaseSettings):
     environment: str | None = Field(default=None, validate_default=True)
     access_token_expire_minutes: int = Field(default=60, gt=0)
 
+    # Server-managed authentication sessions (M11)
+    session_absolute_lifetime_minutes: int = Field(default=7 * 24 * 60, gt=0)
+    session_idle_timeout_minutes: int = Field(default=24 * 60, gt=0)
+
     # Authentication rate limiting (Phase 3)
     auth_rate_limit_max_requests: int = Field(default=5, gt=0)
     auth_rate_limit_window_seconds: int = Field(default=60, gt=0)
@@ -293,6 +297,15 @@ class Settings(BaseSettings):
         if not normalized_model:
             raise ValueError("GEMINI_MODEL must not be blank")
         return normalized_model
+
+    @model_validator(mode="after")
+    def _validate_session_lifetimes(self) -> "Settings":
+        if self.session_idle_timeout_minutes > self.session_absolute_lifetime_minutes:
+            raise ValueError(
+                "SESSION_IDLE_TIMEOUT_MINUTES must not exceed "
+                "SESSION_ABSOLUTE_LIFETIME_MINUTES"
+            )
+        return self
 
     @property
     def is_development(self) -> bool:
