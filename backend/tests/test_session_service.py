@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 import pytest
 from pydantic import ValidationError
-from sqlalchemy import Engine, func, select, update
+from sqlalchemy import Engine, func, select, text, update
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -182,7 +182,7 @@ def test_session_creation_rolls_back_on_commit_failure(
     user = _make_user(db_session, email="rollback.create@example.com")
 
     with patch.object(
-        db_session,
+        Session,
         "commit",
         side_effect=SQLAlchemyError("simulated commit failure"),
     ):
@@ -1073,3 +1073,41 @@ def test_cleanup_expired_sessions_respects_batch_limit_and_preserves_active(
                 )
                 is None
             )
+
+
+@pytest.mark.parametrize("path", ["structured", "text", "connection", "nested"])
+def test_caller_transaction_survives_rotation(db_engine, db_session, path):
+    user = _make_user(db_session)
+    issued = create_authenticated_session(db_session, user_id=user.id)
+    statement = text("UPDATE users SET full_name='Changed'")
+    if path == "structured":
+        db_session.execute(update(User).values(full_name="Changed"))
+    elif path == "connection":
+        db_session.connection().execute(statement)
+    elif path == "nested":
+        db_session.execute(statement)
+        with db_session.begin_nested() as savepoint:
+            db_session.execute(update(User).values(full_name="Discard"))
+            savepoint.rollback()
+    else:
+        db_session.execute(statement)
+    with pytest.raises(RuntimeError, match="clean database session"):
+        rotate_refresh_token(db_session, raw_token=issued.refresh_token)
+    with Session(db_engine) as reader:
+        assert reader.scalar(select(User.full_name)) == "Session Tester"
+    db_session.commit()
+    with Session(db_engine) as reader:
+        assert reader.scalar(select(User.full_name)) == "Changed"
+    db_session.scalar(select(User.id))
+    outer = db_session.get_transaction()
+    rotate_refresh_token(db_session, raw_token=issued.refresh_token)
+    assert outer.is_active and db_session.get_transaction() is outer
+
+
+def test_rotation_commit_failure_preserves_original(db_session):
+    user = _make_user(db_session)
+    issued = create_authenticated_session(db_session, user_id=user.id)
+    with patch.object(Session, "commit", side_effect=SQLAlchemyError("failure")):
+        with pytest.raises(SQLAlchemyError):
+            rotate_refresh_token(db_session, raw_token=issued.refresh_token)
+    rotate_refresh_token(db_session, raw_token=issued.refresh_token)

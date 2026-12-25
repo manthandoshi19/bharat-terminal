@@ -22,6 +22,8 @@ from app.core.security import (
 )
 from app.main import app
 from app.models.user import User
+from app.models.auth_session import AuthSession, AuthRefreshToken
+from app.services.session_service import hash_refresh_token
 from app.services import auth_service
 from app.services.auth_service import InvalidCredentialsError, login_user
 
@@ -252,9 +254,12 @@ def test_me_rejects_missing_malformed_and_expired_tokens(
     secret = secret_setting.get_secret_value()
     assert secret
     now = datetime.now(timezone.utc)
+    assert _register(auth_client).status_code == 201
+    login = _login(auth_client).json()
     expired_token = jwt.encode(
         {
-            "sub": "1",
+            "sub": str(login["user"]["id"]),
+            "sid": login["session_id"],
             "iat": now - timedelta(hours=2),
             "exp": now - timedelta(hours=1),
         },
@@ -282,6 +287,7 @@ def test_inactive_user_is_rejected_on_me_and_login(
     registered = _register(auth_client)
     assert registered.status_code == 201
     user_id = registered.json()["id"]
+    token = _login(auth_client).json()["access_token"]
 
     with Session(db_engine) as session:
         user = session.get(User, user_id)
@@ -289,7 +295,6 @@ def test_inactive_user_is_rejected_on_me_and_login(
         user.is_active = False
         session.commit()
 
-    token = create_access_token(user_id)
     me_response = auth_client.get(
         "/api/auth/me",
         headers={"Authorization": f"Bearer {token}"},
@@ -427,3 +432,109 @@ def test_hash_password_dummy_hash_is_valid_argon2id() -> None:
         auth_service._DUMMY_PASSWORD_HASH,
     )
     assert hash_password("different-password") != auth_service._DUMMY_PASSWORD_HASH
+
+
+CSRF = {"Origin": "http://localhost:5173", "X-CSRF": "1"}
+
+
+def _browser(client):
+    client.base_url = "https://testserver"
+    assert _register(client).status_code == 201
+    client.headers.update(CSRF)
+    response = _login(client)
+    assert response.status_code == 200
+    return response
+
+
+def _me(client, response):
+    return client.get("/api/auth/me", headers={
+        "Authorization": "Bearer " + response.json()["access_token"]
+    }).status_code
+
+
+def test_browser_rotation_and_durable_replay(auth_client, db_engine):
+    login = _browser(auth_client)
+    cookie = login.headers["set-cookie"].lower()
+    for attribute in ("httponly", "secure", "samesite=strict", "path=/api/auth", "expires="):
+        assert attribute in cookie
+    assert login.headers["access-control-allow-credentials"] == "true"
+    original = login.cookies["bt_refresh"]
+    assert original not in login.text and "refresh_token" not in login.json()
+    with Session(db_engine) as db:
+        assert db.scalar(select(func.count(AuthSession.id))) == 1
+        assert db.scalar(select(AuthRefreshToken.token_hash)) == hash_refresh_token(original)
+    restored = auth_client.post("/api/auth/refresh")
+    assert restored.status_code == 200 and _me(auth_client, restored) == 200
+    assert restored.cookies["bt_refresh"] != original
+    assert restored.cookies["bt_refresh"] not in restored.text
+    replay = auth_client.post("/api/auth/refresh", headers={"Cookie": "bt_refresh=" + original})
+    assert replay.status_code == 401
+    assert _me(auth_client, login) == _me(auth_client, restored) == 401
+    assert auth_client.post("/api/auth/refresh").status_code == 401
+
+
+@pytest.mark.parametrize("action", ["refresh", "logout", "logout-all"])
+def test_browser_csrf(auth_client, action):
+    login = _browser(auth_client)
+    auth_client.headers.pop("Origin")
+    auth_client.headers.pop("X-CSRF")
+    for headers in ({}, {"X-CSRF": "1"}, {"Origin": CSRF["Origin"]},
+                    {**CSRF, "X-CSRF": "0"}, {**CSRF, "Origin": "https://outside.example"}):
+        response = auth_client.post("/api/auth/" + action, headers=headers)
+        assert response.status_code == 403
+        if headers.get("Origin") != CSRF["Origin"]:
+            assert "access-control-allow-origin" not in response.headers
+    assert _me(auth_client, login) == 200
+
+
+@pytest.mark.parametrize("field", ["idle_expires_at", "expires_at", "refresh"])
+def test_browser_expiry(auth_client, db_engine, field):
+    login = _browser(auth_client)
+    with Session(db_engine) as db:
+        row = db.scalar(select(AuthRefreshToken if field == "refresh" else AuthSession))
+        setattr(row, "expires_at" if field == "refresh" else field,
+                datetime.now(timezone.utc) - timedelta(seconds=1))
+        db.commit()
+    assert auth_client.post("/api/auth/refresh").status_code == 401
+    if field != "refresh":
+        assert _me(auth_client, login) == 401
+
+
+def test_browser_logout_isolation(auth_client):
+    first = _browser(auth_client)
+    other = "other@example.com"
+    assert _register(auth_client, email=other).status_code == 201
+    separate = _login(auth_client, email=other)
+    second = _login(auth_client)
+    assert auth_client.post("/api/auth/logout", headers={
+        "X-Session-ID": separate.json()["session_id"]
+    }).status_code == 401
+    result = auth_client.post("/api/auth/logout")
+    assert result.status_code == 204 and "max-age=0" in result.headers["set-cookie"].lower()
+    assert _me(auth_client, second) == 401
+    assert _me(auth_client, first) == 200
+    reset_auth_rate_limit()
+    third = _login(auth_client)
+    assert auth_client.post("/api/auth/logout-all").status_code == 204
+    assert _me(auth_client, first) == _me(auth_client, third) == 401
+    assert _me(auth_client, separate) == 200
+
+
+def test_legacy_and_invalid_cookie(auth_client):
+    login = _browser(auth_client)
+    legacy = create_access_token(login.json()["user"]["id"])
+    assert auth_client.get("/api/auth/me", headers={"Authorization": "Bearer " + legacy}).status_code == 401
+    assert auth_client.post("/api/auth/refresh", headers={"Cookie": "bt_refresh=invalid"}).status_code == 401
+    assert _me(auth_client, login) == 200
+
+
+def test_login_rejects_existing_unit_of_work(db_session, db_engine):
+    db_session.add(User(email="pending@example.com", full_name="Pending", password_hash="unused"))
+    db_session.flush()
+    with pytest.raises(RuntimeError, match="fresh request session"):
+        login_user(db_session, email="pending@example.com", password="unused")
+    with Session(db_engine) as reader:
+        assert reader.scalar(select(func.count(User.id))) == 0
+    db_session.commit()
+    with Session(db_engine) as reader:
+        assert reader.scalar(select(func.count(User.id))) == 1

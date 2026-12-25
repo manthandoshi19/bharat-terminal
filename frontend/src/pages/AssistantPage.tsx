@@ -223,8 +223,8 @@ export default function AssistantPage() {
   )
 
   const handleDeleteConversation = useCallback(
-    async (conversationId: number): Promise<void> => {
-      if (sendingLockRef.current || mutationLockRef.current) return
+    async (conversationId: number): Promise<boolean> => {
+      if (sendingLockRef.current || mutationLockRef.current) return false
       mutationLockRef.current = true
       invalidatePendingList()
       setBusyConversationId(conversationId)
@@ -244,8 +244,10 @@ export default function AssistantPage() {
           setSendError(null)
           setFailedMessage(null)
         }
+        return true
       } catch (err) {
         setSidebarActionError(normalizeApiError(err).message)
+        return false
       } finally {
         mutationLockRef.current = false
         setBusyConversationId(null)

@@ -1,6 +1,4 @@
 import type {
-  TokenResponse,
-  UserLoginRequest,
   UserRegisterRequest,
   UserResponse,
 } from '../types/auth'
@@ -13,10 +11,7 @@ export async function register(
   return data
 }
 
-export async function login(payload: UserLoginRequest): Promise<TokenResponse> {
-  const { data } = await api.post<TokenResponse>('/api/auth/login', payload)
-  return data
-}
+export { signIn as login } from './api'
 
 export async function getCurrentUser(): Promise<UserResponse> {
   const { data } = await api.get<UserResponse>('/api/auth/me')

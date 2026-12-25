@@ -21,7 +21,7 @@ interface ConversationSidebarProps {
     conversationId: number,
     title: string,
   ) => Promise<boolean>
-  onDeleteConversation: (conversationId: number) => Promise<void>
+  onDeleteConversation: (conversationId: number) => Promise<boolean>
 }
 
 const MAX_TITLE_LENGTH = 160
@@ -57,8 +57,16 @@ export function ConversationSidebar({
 
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null)
 
+  function resetAction() {
+    setConfirmDeleteId(null)
+    setEditingId(null)
+    setShowCreateForm(false)
+    onDismissActionError()
+  }
+
   const handleCreateSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
+    if (locked) return
     const trimmed = newTitle.trim()
     if (!trimmed) {
       setCreateValidationError('Title cannot be blank.')
@@ -79,7 +87,7 @@ export function ConversationSidebar({
   }
 
   const startEditing = (conv: ConversationSummary) => {
-    setConfirmDeleteId(null)
+    resetAction()
     setEditValidationError(null)
     setEditingId(conv.id)
     setEditingTitle(conv.title)
@@ -90,6 +98,7 @@ export function ConversationSidebar({
     conversationId: number,
   ) => {
     event.preventDefault()
+    if (locked) return
     const trimmed = editingTitle.trim()
     if (!trimmed) {
       setEditValidationError('Title cannot be blank.')
@@ -125,7 +134,8 @@ export function ConversationSidebar({
             type="button"
             disabled={locked}
             onClick={() => {
-              setShowCreateForm((prev) => !prev)
+              resetAction()
+              setShowCreateForm(!showCreateForm)
               setCreateValidationError(null)
             }}
             className="border border-hairline bg-elevated px-2 py-1 font-mono text-[10px] text-secondary transition-colors hover:border-accent/50 hover:text-primary"
@@ -136,7 +146,7 @@ export function ConversationSidebar({
           <button
             type="button"
             disabled={locked}
-            onClick={onStartNewChat}
+            onClick={() => { resetAction(); onStartNewChat() }}
             className="border border-accent/50 bg-accent/10 px-2 py-1 font-mono text-[10px] font-medium text-accent transition-colors hover:bg-accent/20"
           >
             New Chat
@@ -172,7 +182,7 @@ export function ConversationSidebar({
             <button
               type="button"
               onClick={() => {
-                setShowCreateForm(false)
+                resetAction()
                 setCreateValidationError(null)
               }}
               disabled={locked}
@@ -267,7 +277,7 @@ export function ConversationSidebar({
                         <button
                           type="button"
                           onClick={() => {
-                            setEditingId(null)
+                            resetAction()
                             setEditValidationError(null)
                           }}
                           disabled={locked}
@@ -289,7 +299,7 @@ export function ConversationSidebar({
                       <button
                         type="button"
                         disabled={locked}
-                        onClick={() => onSelectConversation(conv.id)}
+                        onClick={() => { resetAction(); onSelectConversation(conv.id) }}
                         className="block w-full text-left focus:outline-none"
                       >
                         <div className="truncate text-xs font-medium text-primary">
@@ -315,7 +325,7 @@ export function ConversationSidebar({
                             <button
                               type="button"
                               disabled={locked}
-                              onClick={() => setConfirmDeleteId(null)}
+                              onClick={resetAction}
                               className="border border-hairline bg-surface px-1.5 py-0.5 font-mono text-[10px] text-secondary hover:text-primary disabled:opacity-60"
                             >
                               Cancel
@@ -324,8 +334,8 @@ export function ConversationSidebar({
                               type="button"
                               disabled={locked}
                               onClick={() => {
-                                void onDeleteConversation(conv.id).then(() => {
-                                  setConfirmDeleteId(null)
+                                void onDeleteConversation(conv.id).then((ok) => {
+                                  if (ok) setConfirmDeleteId(null)
                                 })
                               }}
                               className="border border-loss/50 bg-loss/15 px-1.5 py-0.5 font-mono text-[10px] text-loss hover:bg-loss/25 disabled:opacity-60"
@@ -347,7 +357,7 @@ export function ConversationSidebar({
                               type="button"
                               disabled={locked}
                               onClick={() => {
-                                setEditingId(null)
+                                resetAction()
                                 setConfirmDeleteId(conv.id)
                               }}
                               className="border border-hairline bg-surface px-1.5 py-0.5 font-mono text-[10px] text-secondary transition-colors hover:border-loss/40 hover:text-loss disabled:opacity-60"

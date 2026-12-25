@@ -9,6 +9,7 @@ from sqlalchemy import Engine, func, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db
+from app.services.session_service import create_authenticated_session
 from app.core.security import create_access_token
 from app.main import app
 from app.models.company import Company
@@ -50,7 +51,8 @@ def _make_user(
         session.add(user)
         session.commit()
         user_id = user.id
-    return user_id, {"Authorization": f"Bearer {create_access_token(user_id)}"}
+        issued = create_authenticated_session(session, user_id=user_id)
+    return user_id, {"Authorization": f"Bearer {create_access_token(user_id, session_id=str(issued.session.id))}"}
 
 
 def _make_company(

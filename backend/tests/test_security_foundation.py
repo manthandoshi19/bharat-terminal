@@ -252,7 +252,7 @@ def test_development_environments_use_development_fallback(
     assert development.jwt_secret_key is not None
     assert development.jwt_secret_key.get_secret_value() == DEV_JWT_SECRET_KEY
     assert development.jwt_algorithm == "HS256"
-    assert development.access_token_expire_minutes == 60
+    assert development.access_token_expire_minutes == 15
     assert development.auth_rate_limit_max_requests > 0
     assert development.auth_rate_limit_window_seconds > 0
 

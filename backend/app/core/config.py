@@ -1,5 +1,6 @@
 from collections.abc import Callable
 from ipaddress import IPv4Address, IPv6Address
+import os
 import re
 from urllib.parse import urlsplit
 
@@ -183,7 +184,8 @@ class Settings(BaseSettings):
     jwt_secret_key: SecretStr | None = Field(default=None, repr=False)
     jwt_algorithm: str = "HS256"
     environment: str | None = Field(default=None, validate_default=True)
-    access_token_expire_minutes: int = Field(default=60, gt=0)
+    session_cookie_secure: bool = True
+    access_token_expire_minutes: int = Field(default=15, gt=0)
 
     # Server-managed authentication sessions (M11)
     session_absolute_lifetime_minutes: int = Field(default=7 * 24 * 60, gt=0)
@@ -493,4 +495,4 @@ def _is_low_complexity_secret(secret: str) -> bool:
     return _has_predictable_dominant_structure(normalized)
 
 
-settings = Settings()
+settings = Settings(_env_file=None) if os.getenv("ENVIRONMENT") == "test" else Settings()

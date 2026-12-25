@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { Suspense, useEffect, useRef, useState } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import { SimulatedDataBadge } from '../components/SimulatedDataBadge'
 import { useAuth } from '../hooks/useAuth'
@@ -27,8 +27,58 @@ function resolvePageTitle(pathname: string): string {
 
 export default function TerminalShell() {
   const { user, logout } = useAuth()
+  const [loggingOut, setLoggingOut] = useState(false)
+  const [logoutFailed, setLogoutFailed] = useState(false)
+  async function endSession(all: boolean) {
+    setLoggingOut(true)
+    setLogoutFailed(false)
+    try {
+      await logout(all)
+    } catch {
+      setLogoutFailed(true)
+    } finally {
+      setLoggingOut(false)
+    }
+  }
   const location = useLocation()
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+
+  const trigger = useRef<HTMLButtonElement>(null)
+  const drawer = useRef<HTMLElement>(null)
+  const [mobile, setMobile] = useState(() => window.matchMedia('(max-width: 47.999rem)').matches)
+
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 47.999rem)')
+    const resize = () => {
+      setMobile(media.matches)
+      if (!media.matches) setMobileMenuOpen(false)
+    }
+    media.addEventListener('change', resize)
+    return () => media.removeEventListener('change', resize)
+  }, [])
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return
+    const opener = trigger.current
+    const links = drawer.current!.querySelectorAll<HTMLElement>('button, a[href]')
+    const first = links[0]
+    const last = links[links.length - 1]
+    first.focus()
+    function handleKey(event: KeyboardEvent) {
+      if (event.key === 'Escape') setMobileMenuOpen(false)
+      if (event.key !== 'Tab') return
+      if (document.activeElement === (event.shiftKey ? first : last)) {
+        event.preventDefault()
+        const target = event.shiftKey ? last : first
+        target.focus()
+      }
+    }
+    document.addEventListener('keydown', handleKey)
+    return () => {
+      document.removeEventListener('keydown', handleKey)
+      opener?.focus()
+    }
+  }, [mobileMenuOpen])
 
   const pageTitle = resolvePageTitle(location.pathname)
   const userIdentity = user?.full_name || user?.email || 'Authenticated User'
@@ -48,6 +98,11 @@ export default function TerminalShell() {
       )}
 
       <aside
+        id="terminal-nav"
+        ref={drawer}
+        inert={mobile && !mobileMenuOpen}
+        role={mobileMenuOpen ? 'dialog' : undefined}
+        aria-modal={mobileMenuOpen || undefined}
         aria-label="Primary terminal navigation"
         className={`fixed inset-y-0 left-0 z-40 flex w-56 shrink-0 flex-col border-r border-hairline bg-surface transition-transform duration-150 md:static md:translate-x-0 ${
           mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
@@ -107,11 +162,14 @@ export default function TerminalShell() {
         </div>
       </aside>
 
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div inert={mobileMenuOpen} className="flex min-w-0 flex-1 flex-col">
         <header className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-hairline bg-surface px-4">
           <div className="flex min-w-0 items-center gap-3">
             <button
               type="button"
+              ref={trigger}
+              aria-controls="terminal-nav"
+              aria-haspopup="dialog"
               onClick={() => setMobileMenuOpen(true)}
               className="border border-hairline bg-elevated px-2 py-1 font-mono text-[11px] text-primary hover:border-accent/50 md:hidden"
               aria-label="Open navigation menu"
@@ -142,16 +200,26 @@ export default function TerminalShell() {
             </div>
             <button
               type="button"
-              onClick={logout}
+              disabled={loggingOut}
+              onClick={() => void endSession(false)}
               className="border border-hairline bg-elevated px-2.5 py-1 font-mono text-[11px] text-secondary transition-colors hover:border-loss/50 hover:text-primary"
             >
               Logout
             </button>
+            <button type="button" disabled={loggingOut} onClick={() => void endSession(true)}
+              className="text-[11px] text-secondary hover:text-primary">
+              Logout all
+            </button>
           </div>
         </header>
 
+        {logoutFailed && <p role="alert" className="p-2 text-xs text-loss">
+          Sign-out could not be confirmed. Check your connection and retry.
+        </p>}
         <main className="flex-1 overflow-y-auto p-4 sm:p-5">
-          <Outlet />
+          <Suspense fallback={<span role="status" className="text-xs text-secondary">Loading module...</span>}>
+            <Outlet />
+          </Suspense>
         </main>
       </div>
     </div>

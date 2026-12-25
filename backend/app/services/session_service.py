@@ -3,12 +3,13 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from functools import wraps
 import hashlib
 import secrets
 import uuid
 
-from sqlalchemy import delete, event, select, update
-from sqlalchemy.orm import ORMExecuteState, Session, SessionTransaction
+from sqlalchemy import Engine, delete, select, update
+from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.db.base import utc_now
@@ -149,40 +150,21 @@ def _normalize_revocation_reason(reason: str) -> str:
     return cleaned
 
 
-@event.listens_for(Session, "after_flush")
-def _mark_session_dirty_after_flush(
-    session: Session, _flush_context: object
-) -> None:
-    if session.new or session.dirty or session.deleted:
-        session.info["_has_uncommitted_writes"] = True
-
-
-@event.listens_for(Session, "do_orm_execute")
-def _mark_session_dirty_on_dml(execute_state: ORMExecuteState) -> None:
-    if execute_state.is_insert or execute_state.is_update or execute_state.is_delete:
-        execute_state.session.info["_has_uncommitted_writes"] = True
-
-
-@event.listens_for(Session, "after_transaction_end")
-def _clear_session_dirty_on_tx_end(
-    session: Session, transaction: SessionTransaction
-) -> None:
-    if transaction.parent is None and not session.in_transaction():
-        session.info.pop("_has_uncommitted_writes", None)
-
-
-def _ensure_clean_session(db: Session) -> None:
-    """Require a clean Session so rotation never discards caller-owned writes."""
-    if (
-        db.new
-        or db.dirty
-        or db.deleted
-        or db.info.get("_has_uncommitted_writes", False)
-    ):
-        raise RuntimeError(
-            "Session service operation requires a clean database session "
-            "without pending or uncommitted caller changes"
-        )
+def _standalone(operation):
+    """Use the caller only for its engine. Never end a caller transaction."""
+    @wraps(operation)
+    def run(db: Session, *args, **kwargs):
+        engine = db.get_bind()
+        if not isinstance(engine, Engine) or db.new or db.dirty or db.deleted:
+            raise RuntimeError("A clean database session bound to an engine is required")
+        # SQLite has a single writer. Fail before competing with our caller's
+        # own lock, including writes issued through textual SQL or Connection.
+        if db.in_transaction() and engine.dialect.name == "sqlite":
+            if db.connection().connection.driver_connection.in_transaction:
+                raise RuntimeError("A clean database session without a SQLite transaction is required")
+        with Session(engine, expire_on_commit=False) as owned:
+            return operation(owned, *args, **kwargs)
+    return run
 
 
 def validate_active_user(user: User | None) -> User:
@@ -311,6 +293,7 @@ def create_session_in_tx(
     )
 
 
+@_standalone
 def create_authenticated_session(
     db: Session,
     *,
@@ -321,7 +304,6 @@ def create_authenticated_session(
     idle_timeout: timedelta | None = None,
 ) -> IssuedSession:
     """Create and atomically commit a new authenticated session and credential."""
-    _ensure_clean_session(db)
     current_time = _resolve_now(now=now, clock=clock)
     with session_transaction(db):
         user = db.scalar(select(User).where(User.id == user_id))
@@ -378,6 +360,7 @@ def _persist_reuse_revocation(
         )
 
 
+@_standalone
 def rotate_refresh_token(
     db: Session,
     *,
@@ -385,6 +368,7 @@ def rotate_refresh_token(
     now: datetime | None = None,
     clock: Clock | None = None,
     idle_timeout: timedelta | None = None,
+    expected_session: str | None = None,
 ) -> RotatedSession:
     """Atomically rotate an active refresh credential.
 
@@ -397,7 +381,6 @@ def rotate_refresh_token(
       session family is revoked and committed before raising
       :class:`RefreshTokenReuseError`.
     """
-    _ensure_clean_session(db)
     token_hash = hash_refresh_token(raw_token)
     current_time = _resolve_now(now=now, clock=clock)
     _, resolved_idle = _resolve_lifetimes(idle_timeout=idle_timeout)
@@ -414,6 +397,8 @@ def rotate_refresh_token(
         raise InvalidRefreshTokenError("Invalid refresh credential")
 
     token_record, auth_session, user = row
+    if expected_session is not None and str(auth_session.id) != expected_session:
+        raise InvalidRefreshTokenError("Session changed")
     if not user.is_active:
         db.rollback()
         raise SessionAccountInactiveError("User account is inactive")
@@ -557,6 +542,7 @@ def rotate_refresh_token(
     )
 
 
+@_standalone
 def revoke_session(
     db: Session,
     *,
@@ -585,6 +571,7 @@ def revoke_session(
     return auth_session
 
 
+@_standalone
 def revoke_all_user_sessions(
     db: Session,
     *,
@@ -597,6 +584,10 @@ def revoke_all_user_sessions(
     normalized_reason = _normalize_revocation_reason(reason)
     current_time = _resolve_now(now=now, clock=clock)
 
+    return _revoke_all(db, user_id, current_time, normalized_reason)
+
+
+def _revoke_all(db: Session, user_id: int, current_time: datetime, normalized_reason: str) -> int:
     with session_transaction(db):
         session_ids_subquery = select(AuthSession.id).where(
             AuthSession.user_id == user_id
@@ -622,6 +613,7 @@ def revoke_all_user_sessions(
     return revoked_count
 
 
+@_standalone
 def cleanup_expired_sessions(
     db: Session,
     *,
@@ -660,3 +652,34 @@ def cleanup_expired_sessions(
         deleted_count = int(deleted_result.rowcount or 0)
 
     return SessionCleanupResult(deleted_sessions=deleted_count)
+
+
+@_standalone
+def logout_by_cookie(db: Session, *, raw_token: str, expected_session: str | None,
+                     everywhere: bool) -> None:
+    """Derive ownership from the refresh credential, never from a client user ID."""
+    now = utc_now()
+    row = db.execute(
+        select(AuthSession.id, AuthSession.user_id)
+        .join(AuthRefreshToken, AuthRefreshToken.session_id == AuthSession.id)
+        .join(User, User.id == AuthSession.user_id)
+        .where(
+            AuthRefreshToken.token_hash == hash_refresh_token(raw_token),
+            AuthRefreshToken.consumed_at.is_(None),
+            AuthRefreshToken.revoked_at.is_(None),
+            AuthRefreshToken.expires_at > now,
+            AuthSession.revoked_at.is_(None),
+            AuthSession.idle_expires_at > now,
+            AuthSession.expires_at > now,
+            User.is_active.is_(True),
+        )
+    ).first()
+    if row is None or (expected_session is not None and str(row.id) != expected_session):
+        raise InvalidRefreshTokenError("Invalid refresh credential")
+    if everywhere:
+        _revoke_all(db, row.user_id, now, REVOCATION_REASON_REVOKE_ALL)
+    else:
+        with session_transaction(db):
+            _revoke_session_family_in_tx(
+                db, session_id=row.id, revoked_at=now, reason=REVOCATION_REASON_USER_LOGOUT
+            )

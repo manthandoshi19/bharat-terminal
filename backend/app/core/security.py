@@ -86,7 +86,7 @@ def _parse_subject(subject: object) -> int:
     return user_id
 
 
-def create_access_token(user_id: int) -> str:
+def create_access_token(user_id: int, *, session_id: str | None = None) -> str:
     """Create a signed HS256 JWT access token with ``sub``, ``iat`` and ``exp``."""
     validated_user_id = _validate_user_id(user_id)
     now = datetime.now(timezone.utc)
@@ -95,6 +95,8 @@ def create_access_token(user_id: int) -> str:
         "iat": now,
         "exp": now + timedelta(minutes=settings.access_token_expire_minutes),
     }
+    if session_id is not None:
+        payload["sid"] = session_id
     return jwt.encode(payload, _jwt_secret(), algorithm=_jwt_algorithm())
 
 

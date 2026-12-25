@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import settings
 from app.core.rate_limit import reset_auth_rate_limit
+from app.services.session_service import create_authenticated_session
 from app.core.security import create_access_token, needs_rehash
 from app.main import create_app
 from app.db import session as session_module
@@ -695,7 +696,9 @@ def test_rehash_commit_failure_and_retry(write_client, db_session, db_engine, ca
 
 def _authorize(client, engine):
     user_id = _make_user(engine)
-    client.headers["Authorization"] = "Bearer " + create_access_token(user_id)
+    with Session(engine) as session:
+        issued = create_authenticated_session(session, user_id=user_id)
+    client.headers["Authorization"] = "Bearer " + create_access_token(user_id, session_id=str(issued.session.id))
     return user_id
 
 

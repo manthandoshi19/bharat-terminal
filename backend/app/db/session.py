@@ -52,6 +52,7 @@ def create_db_engine(database_url: str, *, echo: bool = False) -> Engine:
     db_engine = create_engine(
         database_url,
         echo=echo,
+        hide_parameters=True,
         pool_pre_ping=True,
         connect_args=connect_args,
     )

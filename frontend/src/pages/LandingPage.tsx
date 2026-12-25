@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { SimulatedDataBadge } from '../components/SimulatedDataBadge'
 import { API_BASE_URL, getHealth } from '../services/api'
 import type { HealthResponse } from '../types/api'
@@ -55,7 +56,7 @@ export default function LandingPage() {
         <section className="w-full max-w-2xl border border-hairline bg-surface">
           <div className="flex items-center justify-between border-b border-hairline px-5 py-2.5">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-secondary">
-              Phase 1 &middot; Foundation
+              Research prototype
             </span>
             <span className="font-mono text-[11px] text-secondary">
               SYSTEM CHECK
@@ -65,12 +66,11 @@ export default function LandingPage() {
           <div className="space-y-6 p-5 sm:p-7">
             <div className="space-y-2">
               <h1 className="text-xl font-semibold tracking-tight text-primary">
-                Frontend is running.
+                Indian equity research
               </h1>
               <p className="max-w-xl text-secondary">
-                The Bharat Terminal React client is up. Application modules,
-                market data, and authentication will be added in the next phase
-                once this foundation is approved.
+                Explore simulated markets, company research and watchlists.{' '}
+                <Link className="text-accent underline" to="/dashboard">Open terminal</Link>
               </p>
             </div>
 

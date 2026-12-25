@@ -1,16 +1,18 @@
+import { lazy } from 'react'
 import { Route, Routes } from 'react-router-dom'
-import { AuthProvider, ProtectedRoute, PublicOnlyRoute } from './hooks/useAuth'
+import { AuthProvider, ProtectedRoute, PublicOnlyRoute } from './hooks/AuthProvider'
 import TerminalShell from './layouts/TerminalShell'
-import AssistantPage from './pages/AssistantPage'
-import CompanyPage from './pages/CompanyPage'
-import DashboardPage from './pages/DashboardPage'
 import LandingPage from './pages/LandingPage'
 import LoginPage from './pages/LoginPage'
-import NewsPage from './pages/NewsPage'
 import NotFoundPage from './pages/NotFoundPage'
 import RegisterPage from './pages/RegisterPage'
-import ScreenerPage from './pages/ScreenerPage'
-import WatchlistPage from './pages/WatchlistPage'
+
+const AssistantPage = lazy(() => import('./pages/AssistantPage'))
+const CompanyPage = lazy(() => import('./pages/CompanyPage'))
+const DashboardPage = lazy(() => import('./pages/DashboardPage'))
+const NewsPage = lazy(() => import('./pages/NewsPage'))
+const ScreenerPage = lazy(() => import('./pages/ScreenerPage'))
+const WatchlistPage = lazy(() => import('./pages/WatchlistPage'))
 
 export default function App() {
   return (

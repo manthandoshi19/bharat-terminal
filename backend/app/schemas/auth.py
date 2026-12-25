@@ -34,7 +34,7 @@ def _validate_and_normalize_email(value: object) -> str:
 class UserRegister(BaseModel):
     email: str = Field(max_length=255)
     full_name: str = Field(min_length=1, max_length=100)
-    password: str = Field(min_length=8, max_length=128)
+    password: str = Field(repr=False, min_length=8, max_length=128)
 
     @field_validator("email", mode="before")
     @classmethod
@@ -53,7 +53,7 @@ class UserLogin(BaseModel):
     email: str = Field(max_length=255)
     # Login accepts any non-empty password so bad credentials return a generic
     # 401 rather than a validation error; cap length to bound hashing work.
-    password: str = Field(min_length=1, max_length=128)
+    password: str = Field(repr=False, min_length=1, max_length=128)
 
     @field_validator("email", mode="before")
     @classmethod
@@ -72,7 +72,8 @@ class UserResponse(BaseModel):
 
 
 class TokenResponse(BaseModel):
-    access_token: str
+    session_id: str
+    access_token: str = Field(repr=False)
     token_type: Literal["bearer"] = "bearer"
     expires_in: int
     user: UserResponse

@@ -14,6 +14,7 @@ from app.core.security import (
 )
 from app.db.transaction import session_transaction
 from app.models.user import User, normalize_email
+from app.services.session_service import IssuedSession, create_session_in_tx
 
 # Precomputed valid Argon2id hash used only to equalize verification work for
 # unknown-email login attempts (reduces timing-based user enumeration).
@@ -75,8 +76,10 @@ def login_user(
     *,
     email: str,
     password: str,
-) -> tuple[User, str]:
+) -> tuple[User, str, IssuedSession]:
     """Validate credentials, upgrade outdated hashes, and issue an access token."""
+    if db.in_transaction():
+        raise RuntimeError("Login requires a fresh request session")
     try:
         normalized_email = normalize_email(email)
     except ValueError:
@@ -99,9 +102,19 @@ def login_user(
     if not user.is_active:
         raise InvalidCredentialsError
 
-    if needs_rehash(user.password_hash):
-        with session_transaction(db):
+    # The session insert acquires SQLite's writer lock. Check the account
+    # again under that lock before committing either issuance or rehash.
+    with session_transaction(db):
+        issued = create_session_in_tx(db, user=user)
+        current_hash = db.scalar(
+            select(User.password_hash)
+            .where(User.id == user.id, User.is_active.is_(True))
+            .with_for_update()
+        )
+        if current_hash != user.password_hash:
+            raise InvalidCredentialsError
+        if needs_rehash(user.password_hash):
             user.password_hash = hash_password(password)
 
-    access_token = create_access_token(user.id)
-    return user, access_token
+    access_token = create_access_token(user.id, session_id=str(issued.session.id))
+    return user, access_token, issued

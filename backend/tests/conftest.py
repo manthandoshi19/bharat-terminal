@@ -8,6 +8,8 @@ from sqlalchemy.orm import Session
 
 # Keep the test suite independent of any developer .env file and make the
 # required ENVIRONMENT setting explicit before application modules are imported.
+os.environ["DATABASE_URL"] = "sqlite:///:memory:"
+os.environ["GEMINI_API_KEY"] = ""
 os.environ["ENVIRONMENT"] = "test"
 os.environ["JWT_SECRET_KEY"] = ""
 os.environ["JWT_ALGORITHM"] = "HS256"
