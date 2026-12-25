@@ -117,3 +117,26 @@ def auth_rate_limit(request: Request) -> None:
 def reset_auth_rate_limit() -> None:
     """Clear all in-memory authentication rate-limit state (useful for tests)."""
     auth_rate_limiter.reset()
+
+
+assistant_rate_limiter = SlidingWindowRateLimiter(
+    max_requests=settings.assistant_rate_limit_max_requests,
+    window_seconds=settings.assistant_rate_limit_window_seconds,
+)
+
+
+def enforce_assistant_rate_limit(user_id: int, request: Request) -> None:
+    """Rate-limit AI assistant chat per authenticated user ID (and peer IP)."""
+    bucket = f"user:{user_id}:{get_client_ip(request)}"
+    allowed, retry_after = assistant_rate_limiter.check(bucket)
+    if not allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many assistant requests. Please try again later.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
+
+def reset_assistant_rate_limit() -> None:
+    """Clear all in-memory assistant rate-limit state (useful for tests)."""
+    assistant_rate_limiter.reset()

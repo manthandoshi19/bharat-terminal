@@ -17,6 +17,7 @@ from app.schemas.news import (
     NewsItemResponse,
     NewsListResponse,
 )
+from app.services.provenance import provenance_is_simulated
 
 
 class InvalidNewsQueryError(ValueError):
@@ -130,11 +131,10 @@ def list_news(
     rows = db.execute(items_stmt).all()
     items = [_to_news_response(record, company) for record, company in rows]
 
-    # The envelope is simulated only when this page returned records and every
-    # returned record is marked simulated. An empty page has no returned
-    # content to classify, so it is not labelled as simulated.
-    envelope_is_simulated = bool(items) and all(
-        item.is_simulated for item in items
+    # Empty pages use the conservative provenance default so an empty response
+    # is never presented as live/non-simulated data.
+    envelope_is_simulated = provenance_is_simulated(
+        [item.is_simulated for item in items]
     )
 
     return NewsListResponse(

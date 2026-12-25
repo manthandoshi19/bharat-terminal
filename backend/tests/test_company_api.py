@@ -406,6 +406,54 @@ def test_company_history_defaults_to_90_days(
     )
 
 
+def test_company_history_long_ranges_return_distinct_latest_periods(
+    company_client: TestClient,
+    db_engine: Engine,
+    auth_headers: dict[str, str],
+) -> None:
+    start = date(2026, 1, 1)
+    with Session(db_engine) as session:
+        company = _make_company(session, "LONGRANGE")
+        _add_price_bars(
+            session,
+            company,
+            [
+                (
+                    start + timedelta(days=offset),
+                    "100.00",
+                    "101.00",
+                    "99.00",
+                    "100.50",
+                    100 + offset,
+                )
+                for offset in range(200)
+            ],
+        )
+        session.commit()
+
+    response_180 = company_client.get(
+        "/api/companies/LONGRANGE/history",
+        params={"days": 180},
+        headers=auth_headers,
+    )
+    response_365 = company_client.get(
+        "/api/companies/LONGRANGE/history",
+        params={"days": 365},
+        headers=auth_headers,
+    )
+
+    assert response_180.status_code == 200
+    assert response_365.status_code == 200
+    history_180 = response_180.json()["history"]
+    history_365 = response_365.json()["history"]
+    assert len(history_180) == 180
+    assert len(history_365) == 200
+    assert history_180[0]["date"] == (start + timedelta(days=20)).isoformat()
+    assert history_180[-1]["date"] == (start + timedelta(days=199)).isoformat()
+    assert history_365[0]["date"] == start.isoformat()
+    assert history_365[-1]["date"] == (start + timedelta(days=199)).isoformat()
+
+
 @pytest.mark.parametrize("days", ["0", "366", "-1", "abc"])
 def test_company_history_rejects_invalid_days(
     company_client: TestClient,

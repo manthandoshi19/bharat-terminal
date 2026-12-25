@@ -162,7 +162,8 @@ export function normalizeApiError(error: unknown): NormalizedApiError {
         return {
           status,
           code: 'SERVER',
-          message: 'Server error occurred. Please try again later.',
+          message:
+            detailText ?? 'Server error occurred. Please try again later.',
         }
       }
       return {

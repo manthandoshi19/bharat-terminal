@@ -1,74 +1,38 @@
 import { Route, Routes } from 'react-router-dom'
-import { AuthProvider, ProtectedRoute } from './hooks/useAuth'
+import { AuthProvider, ProtectedRoute, PublicOnlyRoute } from './hooks/useAuth'
 import TerminalShell from './layouts/TerminalShell'
+import AssistantPage from './pages/AssistantPage'
+import CompanyPage from './pages/CompanyPage'
 import DashboardPage from './pages/DashboardPage'
 import LandingPage from './pages/LandingPage'
-import ModulePlaceholderPage from './pages/ModulePlaceholderPage'
+import LoginPage from './pages/LoginPage'
+import NewsPage from './pages/NewsPage'
 import NotFoundPage from './pages/NotFoundPage'
-
-function LoginRoutePlaceholder() {
-  return (
-    <div className="flex min-h-screen items-center justify-center bg-canvas font-mono text-xs text-secondary">
-      LOGIN ROUTE READY (UI PENDING NEXT STEP)
-    </div>
-  )
-}
+import RegisterPage from './pages/RegisterPage'
+import ScreenerPage from './pages/ScreenerPage'
+import WatchlistPage from './pages/WatchlistPage'
 
 export default function App() {
   return (
     <AuthProvider>
       <Routes>
         <Route path="/" element={<LandingPage />} />
-        <Route path="/login" element={<LoginRoutePlaceholder />} />
+
+        <Route element={<PublicOnlyRoute />}>
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/register" element={<RegisterPage />} />
+        </Route>
 
         <Route element={<ProtectedRoute />}>
           <Route element={<TerminalShell />}>
             <Route path="/dashboard" element={<DashboardPage />} />
-            <Route
-              path="/screener"
-              element={
-                <ModulePlaceholderPage
-                  title="Market Screener"
-                  description="Filter and sort simulated Indian equities by valuation, return ratios, and sector."
-                />
-              }
-            />
-            <Route
-              path="/company"
-              element={
-                <ModulePlaceholderPage
-                  title="Company Research"
-                  description="Single-stock simulated fundamentals, key ratios, and historical OHLCV charts."
-                />
-              }
-            />
-            <Route
-              path="/watchlist"
-              element={
-                <ModulePlaceholderPage
-                  title="Watchlists"
-                  description="User-scoped simulated stock watchlists and target price alert rules."
-                />
-              }
-            />
-            <Route
-              path="/news"
-              element={
-                <ModulePlaceholderPage
-                  title="News & Filings"
-                  description="Simulated corporate announcements, exchange filings, and macro updates."
-                />
-              }
-            />
-            <Route
-              path="/assistant"
-              element={
-                <ModulePlaceholderPage
-                  title="AI Research Assistant"
-                  description="Future OmniRoute-powered research synthesis workspace."
-                />
-              }
-            />
+            <Route path="/screener" element={<ScreenerPage />} />
+            <Route path="/company" element={<CompanyPage />} />
+            <Route path="/company/:symbol" element={<CompanyPage />} />
+            <Route path="/watchlist" element={<WatchlistPage />} />
+            <Route path="/news" element={<NewsPage />} />
+            <Route path="/news/:newsId" element={<NewsPage />} />
+            <Route path="/assistant" element={<AssistantPage />} />
           </Route>
         </Route>
 

@@ -8,12 +8,19 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.db import ownership
+from app.db.transaction import session_transaction
 from app.models.company import Company
 from app.models.enums import AlertCondition
 from app.models.price_alert import PriceAlert
+from app.models.price_history import PriceHistory
 from app.schemas.alert import (
     PriceAlertResponse,
     validate_target_price,
+)
+from app.services.quote_service import (
+    LatestQuote,
+    fetch_recent_closes,
+    resolve_latest_quote,
 )
 
 
@@ -32,6 +39,7 @@ class InvalidAlertError(ValueError):
 def _to_alert_response(
     alert: PriceAlert,
     company: Company,
+    quote: LatestQuote,
 ) -> PriceAlertResponse:
     return PriceAlertResponse(
         id=alert.id,
@@ -39,8 +47,8 @@ def _to_alert_response(
         symbol=company.symbol,
         name=company.name,
         exchange=company.exchange,
-        last_price=company.last_price,
-        change_pct=company.change_pct,
+        last_price=quote.price,
+        change_pct=quote.change_pct,
         condition=alert.condition,
         target_price=alert.target_price,
         is_active=alert.is_active,
@@ -48,7 +56,21 @@ def _to_alert_response(
         triggered_at=alert.triggered_at,
         created_at=alert.created_at,
         updated_at=alert.updated_at,
-        is_simulated=True,
+        is_simulated=quote.is_simulated,
+    )
+
+
+def _company_quote(db: Session, company: Company) -> LatestQuote:
+    return resolve_latest_quote(
+        stored_price=company.last_price,
+        stored_change_pct=company.change_pct,
+        stored_is_simulated=bool(company.is_simulated),
+        recent_closes=fetch_recent_closes(
+            db,
+            history_model=PriceHistory,
+            owner_column=PriceHistory.company_id,
+            owner_ids=[company.id],
+        ).get(company.id, ()),
     )
 
 
@@ -63,7 +85,22 @@ def list_user_alerts(
         .where(PriceAlert.user_id == user_id)
         .order_by(PriceAlert.id.asc())
     ).all()
-    return [_to_alert_response(alert, company) for alert, company in rows]
+    price_closes = fetch_recent_closes(
+        db,
+        history_model=PriceHistory,
+        owner_column=PriceHistory.company_id,
+        owner_ids=[company.id for _, company in rows],
+    )
+    responses: list[PriceAlertResponse] = []
+    for alert, company in rows:
+        quote = resolve_latest_quote(
+            stored_price=company.last_price,
+            stored_change_pct=company.change_pct,
+            stored_is_simulated=bool(company.is_simulated),
+            recent_closes=price_closes.get(company.id, ()),
+        )
+        responses.append(_to_alert_response(alert, company, quote))
+    return responses
 
 
 def create_user_alert(
@@ -95,14 +132,16 @@ def create_user_alert(
         triggered_at=None,
     )
     try:
-        db.add(alert)
-        db.commit()
+        with session_transaction(db):
+            db.add(alert)
+            db.flush()
+            response = _to_alert_response(
+                alert, company, _company_quote(db, company)
+            )
     except IntegrityError as exc:
-        db.rollback()
         raise InvalidAlertError("Alert could not be created") from exc
 
-    db.refresh(alert)
-    return _to_alert_response(alert, company)
+    return response
 
 
 def update_user_alert(
@@ -120,12 +159,16 @@ def update_user_alert(
     if not set(updates).issubset(allowed_fields):
         raise InvalidAlertError("Unsupported alert field")
 
+    new_target_price: Decimal | None = None
+    new_condition: AlertCondition | None = None
+    new_is_active: bool | None = None
+
     if "target_price" in updates:
         raw_price = updates["target_price"]
         if not isinstance(raw_price, Decimal):
             raise InvalidAlertError("target_price must be a decimal number")
         try:
-            alert.target_price = validate_target_price(raw_price)
+            new_target_price = validate_target_price(raw_price)
         except ValueError as exc:
             raise InvalidAlertError(str(exc)) from exc
 
@@ -133,25 +176,34 @@ def update_user_alert(
         condition = updates["condition"]
         if not isinstance(condition, AlertCondition):
             raise InvalidAlertError("Invalid alert condition")
-        alert.condition = condition
+        new_condition = condition
 
     if "is_active" in updates:
         is_active = updates["is_active"]
         if not isinstance(is_active, bool):
             raise InvalidAlertError("is_active must be a boolean")
-        alert.is_active = is_active
+        new_is_active = is_active
 
-    try:
-        db.commit()
-    except IntegrityError as exc:
-        db.rollback()
-        raise InvalidAlertError("Alert could not be updated") from exc
-
-    db.refresh(alert)
     company = db.get(Company, alert.company_id)
     if company is None:
         raise AlertCompanyNotFoundError
-    return _to_alert_response(alert, company)
+
+    try:
+        with session_transaction(db):
+            if new_target_price is not None:
+                alert.target_price = new_target_price
+            if new_condition is not None:
+                alert.condition = new_condition
+            if new_is_active is not None:
+                alert.is_active = new_is_active
+            db.flush()
+            response = _to_alert_response(
+                alert, company, _company_quote(db, company)
+            )
+    except IntegrityError as exc:
+        raise InvalidAlertError("Alert could not be updated") from exc
+
+    return response
 
 
 def delete_user_alert(
@@ -163,5 +215,5 @@ def delete_user_alert(
     alert = ownership.get_price_alert(db, user_id, alert_id)
     if alert is None:
         raise AlertNotFoundError
-    db.delete(alert)
-    db.commit()
+    with session_transaction(db):
+        db.delete(alert)

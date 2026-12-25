@@ -79,4 +79,4 @@ class PriceAlertResponse(BaseModel):
     triggered_at: datetime | None
     created_at: datetime
     updated_at: datetime
-    is_simulated: bool = True
+    is_simulated: bool

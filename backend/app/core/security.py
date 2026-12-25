@@ -54,9 +54,12 @@ def needs_rehash(hashed_password: str) -> bool:
 
 def _jwt_secret() -> str:
     secret = settings.jwt_secret_key
-    if not secret:
+    if secret is None:
         raise RuntimeError("JWT_SECRET_KEY is not configured")
-    return secret
+    value = secret.get_secret_value()
+    if not value:
+        raise RuntimeError("JWT_SECRET_KEY is not configured")
+    return value
 
 
 def _jwt_algorithm() -> str:

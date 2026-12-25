@@ -64,6 +64,13 @@ Configuration is environment-based; no secrets live in source code.
 Copy-Item .env.example .env
 ```
 
+- **Environment:** `ENVIRONMENT` must be explicitly configured and non-empty. It is trimmed and lowercased at startup; missing or blank values fail validation.
+- **Development:** `ENVIRONMENT=development` (or `dev`, `test`, `testing`) may leave `JWT_SECRET_KEY` blank and use a known development-only fallback. `.env.example` is a local development template and is **not** a production configuration.
+- **Non-development environments:** every other `ENVIRONMENT` value, including custom names, must provide `JWT_SECRET_KEY` with at least 32 characters, no known placeholder/weak value, and a key generated with a cryptographically secure random generator, for example:
+  ```powershell
+  python -c "import secrets; print(secrets.token_urlsafe(32))"
+  ```
+  Length alone does not prove entropy; always generate the secret randomly.
 - **Backend:** reads `backend/.env` first, then the project-root `.env` (when started from `backend/`). `DATABASE_URL` defaults to `sqlite:///./bharat_terminal.db` (resolved relative to `backend/`).
 - **Frontend:** optionally reads `frontend/.env` for `VITE_API_BASE_URL`; defaults to `http://localhost:8000`.
 - `.env` is git-ignored and must never be committed. `.env.example` contains placeholders only.
@@ -154,7 +161,7 @@ Both services are independently runnable; start the backend as well if you want 
 | `GET` | `/api/news` | Bearer JWT | Filter, search, sort, and paginate simulated news & filings |
 | `GET` | `/api/news/{news_id}` | Bearer JWT | Retrieve a single simulated news/filing record |
 
-**CORS:** allowed origins come from `ALLOWED_ORIGINS` (default `http://localhost:5173`). Open the frontend at `http://localhost:5173` (not `127.0.0.1`) or add your origin to `ALLOWED_ORIGINS`.
+**CORS:** The localhost default applies only in development and testing. All other environments require explicit HTTPS origins. See the [deployment checklist](SECURITY.md#deployment-checklist) before running migrations or starting the API.
 
 ## Database Schema (SQLite via SQLAlchemy 2.x + Alembic)
 

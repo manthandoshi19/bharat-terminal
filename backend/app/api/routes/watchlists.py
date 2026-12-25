@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_db
+from app.api.storage import StorageRoute
 from app.models.user import User
 from app.schemas.watchlist import (
     WatchlistCreate,
@@ -28,7 +29,7 @@ from app.services.watchlist_service import (
     rename_user_watchlist,
 )
 
-router = APIRouter(prefix="/watchlists", tags=["watchlists"])
+router = APIRouter(prefix="/watchlists", tags=["watchlists"], route_class=StorageRoute)
 
 
 def _watchlist_not_found() -> HTTPException:

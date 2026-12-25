@@ -27,7 +27,7 @@ class NewsItemResponse(BaseModel):
 
 
 class NewsListResponse(BaseModel):
-    is_simulated: bool = True
+    is_simulated: bool
     total: int
     page: int
     page_size: int

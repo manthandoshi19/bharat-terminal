@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_db
+from app.api.storage import StorageRoute
 from app.models.user import User
 from app.schemas.alert import (
     PriceAlertCreate,
@@ -20,7 +21,7 @@ from app.services.alert_service import (
     update_user_alert,
 )
 
-router = APIRouter(prefix="/alerts", tags=["alerts"])
+router = APIRouter(prefix="/alerts", tags=["alerts"], route_class=StorageRoute)
 
 
 def _alert_not_found() -> HTTPException:

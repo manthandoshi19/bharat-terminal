@@ -25,6 +25,12 @@ from app.schemas.market import (
     MarketMover,
     SectorOverview,
 )
+from app.services.provenance import provenance_is_simulated
+from app.services.quote_service import (
+    LatestQuote,
+    fetch_recent_closes,
+    resolve_latest_quote,
+)
 
 _TWO_PLACES = Decimal("0.01")
 _ZERO = Decimal("0")
@@ -52,110 +58,58 @@ def _money(value: Decimal) -> Decimal:
     return value.quantize(_TWO_PLACES, rounding=ROUND_HALF_UP)
 
 
-def _calculate_change_pct(
-    latest_close: Decimal | None,
-    previous_close: Decimal | None,
-    fallback: Decimal,
-) -> Decimal:
-    if (
-        latest_close is not None
-        and previous_close is not None
-        and previous_close > 0
-    ):
-        return ((latest_close - previous_close) / previous_close * _ONE_HUNDRED).quantize(
-            _TWO_PLACES, rounding=ROUND_HALF_UP
-        )
-    return _money(fallback)
-
-
-def _fetch_latest_two_closes(
-    db: Session,
-    model: type[PriceHistory] | type[IndexHistory],
-    owner_column: Any,
-) -> dict[int, tuple[Decimal | None, Decimal | None]]:
-    """Load the latest two closes per owner in one windowed query (no N+1)."""
-    ranked = (
-        select(
-            owner_column.label("owner_id"),
-            model.close.label("close"),
-            func.row_number()
-            .over(
-                partition_by=owner_column,
-                order_by=(model.trade_date.desc(), model.id.desc()),
-            )
-            .label("row_num"),
-        )
-        .subquery()
-    )
-    rows = db.execute(
-        select(ranked.c.owner_id, ranked.c.close, ranked.c.row_num)
-        .where(ranked.c.row_num <= 2)
-        .order_by(ranked.c.owner_id.asc(), ranked.c.row_num.asc())
-    ).all()
-
-    grouped: dict[int, dict[int, Decimal]] = {}
-    for owner_id, close, row_num in rows:
-        close_decimal = _as_decimal(close)
-        if close_decimal is None:
-            continue
-        grouped.setdefault(int(owner_id), {})[int(row_num)] = close_decimal
-
-    return {
-        owner_id: (closes.get(1), closes.get(2))
-        for owner_id, closes in grouped.items()
-    }
-
-
 def get_market_dashboard(db: Session) -> MarketDashboardResponse:
     companies = list(db.scalars(select(Company).order_by(Company.id.asc())).all())
     index_rows = list(
         db.scalars(select(MarketIndex).order_by(MarketIndex.id.asc())).all()
     )
 
-    price_closes = _fetch_latest_two_closes(
-        db, PriceHistory, PriceHistory.company_id
+    price_closes = fetch_recent_closes(
+        db,
+        history_model=PriceHistory,
+        owner_column=PriceHistory.company_id,
     )
-    index_closes = _fetch_latest_two_closes(
-        db, IndexHistory, IndexHistory.index_id
+    index_closes = fetch_recent_closes(
+        db,
+        history_model=IndexHistory,
+        owner_column=IndexHistory.index_id,
     )
 
     indices: list[MarketIndexSummary] = []
+    index_quotes: list[bool] = []
     for index in index_rows:
-        latest_close, previous_close = index_closes.get(index.id, (None, None))
-        stored_value = _as_decimal(index.last_value) or _ZERO
-        stored_change = _as_decimal(index.change_pct) or _ZERO
-        last_value = latest_close if latest_close is not None else stored_value
-        change_pct = _calculate_change_pct(
-            latest_close,
-            previous_close,
-            stored_change,
+        quote = resolve_latest_quote(
+            stored_price=index.last_value,
+            stored_change_pct=index.change_pct,
+            stored_is_simulated=bool(index.is_simulated),
+            recent_closes=index_closes.get(index.id, ()),
         )
+        index_quotes.append(quote.is_simulated)
         indices.append(
             MarketIndexSummary(
                 id=index.id,
                 symbol=index.symbol,
                 name=index.name,
                 exchange=index.exchange,
-                last_value=_money(last_value),
-                change_pct=change_pct,
-                is_simulated=bool(index.is_simulated),
+                last_value=quote.price,
+                change_pct=quote.change_pct,
+                is_simulated=quote.is_simulated,
             )
         )
 
     movers: list[MarketMover] = []
+    mover_quotes: list[bool] = []
     sector_totals: dict[str, dict[str, Any]] = {}
 
     for company in companies:
-        latest_close, previous_close = price_closes.get(company.id, (None, None))
-        stored_price = _as_decimal(company.last_price) or _ZERO
-        stored_change = _as_decimal(company.change_pct) or _ZERO
-        last_price = latest_close if latest_close is not None else stored_price
-        change_pct = _calculate_change_pct(
-            latest_close,
-            previous_close,
-            stored_change,
+        quote = resolve_latest_quote(
+            stored_price=company.last_price,
+            stored_change_pct=company.change_pct,
+            stored_is_simulated=bool(company.is_simulated),
+            recent_closes=price_closes.get(company.id, ()),
         )
-        last_price = _money(last_price)
+        mover_quotes.append(quote.is_simulated)
+        change_pct = quote.change_pct
 
         movers.append(
             MarketMover(
@@ -164,9 +118,9 @@ def get_market_dashboard(db: Session) -> MarketDashboardResponse:
                 name=company.name,
                 exchange=company.exchange,
                 sector=company.sector,
-                last_price=last_price,
+                last_price=quote.price,
                 change_pct=change_pct,
-                is_simulated=bool(company.is_simulated),
+                is_simulated=quote.is_simulated,
             )
         )
 
@@ -212,7 +166,7 @@ def get_market_dashboard(db: Session) -> MarketDashboardResponse:
     )[:_TOP_MOVERS_LIMIT]
 
     return MarketDashboardResponse(
-        is_simulated=True,
+        is_simulated=provenance_is_simulated(index_quotes, mover_quotes),
         indices=indices,
         sectors=sectors,
         top_gainers=top_gainers,
@@ -220,15 +174,15 @@ def get_market_dashboard(db: Session) -> MarketDashboardResponse:
     )
 
 
-def _index_summary(index: MarketIndex) -> MarketIndexSummary:
+def _index_summary(index: MarketIndex, quote: LatestQuote) -> MarketIndexSummary:
     return MarketIndexSummary(
         id=index.id,
         symbol=index.symbol,
         name=index.name,
         exchange=index.exchange,
-        last_value=_money(_as_decimal(index.last_value) or _ZERO),
-        change_pct=_money(_as_decimal(index.change_pct) or _ZERO),
-        is_simulated=bool(index.is_simulated),
+        last_value=quote.price,
+        change_pct=quote.change_pct,
+        is_simulated=quote.is_simulated,
     )
 
 
@@ -273,10 +227,21 @@ def get_index_history(
         )
         for row in rows
     ]
+    quote = resolve_latest_quote(
+        stored_price=index.last_value,
+        stored_change_pct=index.change_pct,
+        stored_is_simulated=bool(index.is_simulated),
+        recent_closes=fetch_recent_closes(
+            db,
+            history_model=IndexHistory,
+            owner_column=IndexHistory.index_id,
+            owner_ids=[index.id],
+        ).get(index.id, ()),
+    )
 
     return IndexHistoryResponse(
-        is_simulated=True,
-        index=_index_summary(index),
+        is_simulated=provenance_is_simulated(rows, [quote.is_simulated]),
+        index=_index_summary(index, quote),
         history=history,
     )
 
@@ -404,10 +369,35 @@ def screen_companies(
     items_stmt = items_stmt.offset((page - 1) * page_size).limit(page_size)
 
     companies = list(db.scalars(items_stmt).all())
-    items = [CompanyScreenerItem.model_validate(company) for company in companies]
+    price_closes = fetch_recent_closes(
+        db,
+        history_model=PriceHistory,
+        owner_column=PriceHistory.company_id,
+        owner_ids=[company.id for company in companies],
+    )
+    items: list[CompanyScreenerItem] = []
+    for company in companies:
+        quote = resolve_latest_quote(
+            stored_price=company.last_price,
+            stored_change_pct=company.change_pct,
+            stored_is_simulated=bool(company.is_simulated),
+            recent_closes=price_closes.get(company.id, ()),
+        )
+        item = CompanyScreenerItem.model_validate(company)
+        items.append(
+            item.model_copy(
+                update={
+                    "last_price": quote.price,
+                    "change_pct": quote.change_pct,
+                    "is_simulated": quote.is_simulated,
+                }
+            )
+        )
 
     return ScreenerResponse(
-        is_simulated=True,
+        is_simulated=provenance_is_simulated(
+            [item.is_simulated for item in items]
+        ),
         total=total,
         page=page,
         page_size=page_size,

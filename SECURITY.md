@@ -9,7 +9,8 @@
 ---
 
 ## 2. JWT Handling
-- **Signing:** `HS256` with a high-entropy `JWT_SECRET_KEY` loaded from environment variables (never hardcoded).
+- **Signing:** `HS256` with a high-entropy `JWT_SECRET_KEY` loaded from environment variables (never hardcoded in production).
+- **Secret policy:** For every non-development environment, `JWT_SECRET_KEY` must be at least 32 characters and must not be a known development, placeholder, or weak value. Generate it with a cryptographically secure random generator, for example `python -c "import secrets; print(secrets.token_urlsafe(32))"`. Length alone does not prove entropy.
 - **Claims:** Include `sub` (user ID), `iat` (issued at), and `exp` (expiration, e.g., 60 minutes for prototype).
 - **Validation:** Every protected route verifies signature, algorithm whitelist (`["HS256"]`), and expiration via FastAPI `Depends(get_current_user)`.
 - **Revocation Note:** Stateless JWTs cannot be individually revoked without a token blocklist; keep `exp` short.
@@ -24,8 +25,20 @@
 ---
 
 ## 4. CORS (Cross-Origin Resource Sharing)
-- Configure FastAPI `CORSMiddleware` with an explicit `ALLOWED_ORIGINS` list from environment variables (e.g., `http://localhost:5173` during local Vite development).
-- **Rule:** Never combine `allow_origins=["*"]` with `allow_credentials=True`. Restrict `allow_methods` and `allow_headers` to what the frontend actually uses.
+
+Only exact validated origins receive CORS permission. Credentialed CORS remains disabled. CORS controls browser access to responses and does not replace bearer authentication.
+
+## Deployment checklist
+
+**M11 remains outstanding.** The browser stores access JWTs in localStorage. Logout clears local state only. Tokens remain valid until expiry while the account is active. There is no refresh or per-session revocation. These limitations prevent a production-readiness claim.
+
+1. Supply environment variables through the deployment platform. Set `ENVIRONMENT=production`, `JWT_ALGORITHM=HS256`, `SQL_ECHO=false`, an explicit persistent `DATABASE_URL` and `ALLOWED_ORIGINS=https://terminal.example.org,https://admin.example.org:8443`. Set the frontend build variable `VITE_API_BASE_URL` to the public HTTPS API origin. Keep database credentials and signing material out of frontend builds, logs and source control.
+2. Generate `JWT_SECRET_KEY` with a cryptographic generator such as Python's `secrets.token_urlsafe(32)` in a trusted environment. Store it directly in a secret manager and provision the same key to all instances. Use separate keys per environment. Coordinated key replacement invalidates existing JWTs. Accepted length is 32 to 4096 characters, subject to the existing weak-secret checks.
+3. Only `development`, `dev`, `testing` and `test` permit HTTP origins, default to `http://localhost:5173` when origins are omitted, and expose Swagger UI, ReDoc and OpenAPI. Production, staging and custom environments require explicit HTTPS origins. Use comma-separated ASCII hostnames (IDNs in ASCII form), IPv4 or bracketed IPv6 with optional ports. Spaces around entries are ignored. Scheme and host are lowercased, default ports removed, IPv6 normalized and duplicates collapsed in first-seen order. Omit trailing slashes. Empty entries, wildcards, null, credentials, paths, queries, fragments and malformed ports fail startup.
+4. Terminate TLS at a reverse proxy. Redirect HTTP to HTTPS, restrict direct backend access, preserve the Origin and Authorization headers, and trust forwarded headers only from that proxy. Keep credentials out of URLs. Disable request body and authorization logging. Validation responses expose only approved field names and fixed messages.
+5. From `backend/` with the virtual environment active, confirm the intended database target privately and back it up. Run `alembic current`, then `alembic upgrade head` once, and compare `alembic current` with `alembic heads` before starting workers. Use the same configuration for Alembic and the API. Missing environment, invalid signing configuration or invalid origin settings stop initialization. Correct configuration before retrying. Never switch to development to bypass a failed deployment.
+6. Start the API behind the proxy (for example, `uvicorn app.main:app --host 127.0.0.1 --port 8000` on the proxy host). Verify `GET /api/health` returns 200, anonymous `GET /api/auth/me` returns 401, and `/docs`, `/redoc` and `/openapi.json` return 404. Check an OPTIONS preflight with a trusted origin and GET method returns that origin without credential permission. An unlisted origin must receive no allow-origin header. Check login and authenticated profile retrieval using a designated test account without logging tokens.
+7. SQLite permits one writer at a time. Keep its files on durable storage and avoid multi-instance writes. Rate limits are process-local, reset on restart and do not aggregate across workers. Account for this when selecting worker count and proxy limits.
 
 ---
 
@@ -37,9 +50,12 @@
 
 ## 6. Environment Variables & Secrets Management
 - All secrets (`JWT_SECRET_KEY`, `DATABASE_URL`, future `OMNIROUTE_API_KEY`) must be loaded via environment variables / `pydantic-settings`.
+- `ENVIRONMENT` must be explicitly configured and non-empty; it is normalized by trimming and lowercasing. Missing or blank values fail startup validation.
+- Only explicitly configured `development`, `dev`, `test`, and `testing` environments may use the development-only JWT fallback when no usable secret is provided. Every other environment, including custom names, must provide a strong `JWT_SECRET_KEY` of at least 32 characters; production keys must be generated with a cryptographically secure random generator (recommended: Python's `secrets.token_urlsafe(32)`).
 - `.env` is strictly excluded via `.gitignore` and **never** committed to Git.
-- `.env.example` provides safe placeholder keys and documentation only.
-- Application startup fails fast if required secrets are missing in non-dev environments.
+- `.env.example` is a local development template containing placeholders only and must never be used as production configuration.
+- Application startup fails fast if required secrets are missing, weak, placeholder, or invalid in non-dev environments.
+- Secret values are stored as `SecretStr` and redacted from settings representations and validation errors.
 
 ---
 

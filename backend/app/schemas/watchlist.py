@@ -50,4 +50,4 @@ class WatchlistItemResponse(BaseModel):
     last_price: Decimal
     change_pct: Decimal
     added_at: datetime
-    is_simulated: bool = True
+    is_simulated: bool

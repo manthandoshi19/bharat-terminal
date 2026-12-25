@@ -13,6 +13,12 @@ from app.schemas.company import (
     CompanyHistoryResponse,
     CompanyProfileResponse,
 )
+from app.services.provenance import provenance_is_simulated
+from app.services.quote_service import (
+    LatestQuote,
+    fetch_recent_closes,
+    resolve_latest_quote,
+)
 
 _TWO_PLACES = Decimal("0.01")
 
@@ -64,9 +70,27 @@ def _resolve_company(
     return matches[0]
 
 
-def _profile_from_model(company: Company) -> CompanyProfileResponse:
+def _company_quote(db: Session, company: Company) -> LatestQuote:
+    recent_closes = fetch_recent_closes(
+        db,
+        history_model=PriceHistory,
+        owner_column=PriceHistory.company_id,
+        owner_ids=[company.id],
+    ).get(company.id, ())
+    return resolve_latest_quote(
+        stored_price=company.last_price,
+        stored_change_pct=company.change_pct,
+        stored_is_simulated=bool(company.is_simulated),
+        recent_closes=recent_closes,
+    )
+
+
+def _profile_from_model(
+    company: Company,
+    quote: LatestQuote,
+) -> CompanyProfileResponse:
     return CompanyProfileResponse(
-        is_simulated=True,
+        is_simulated=quote.is_simulated,
         id=company.id,
         symbol=company.symbol,
         name=company.name,
@@ -81,8 +105,8 @@ def _profile_from_model(company: Company) -> CompanyProfileResponse:
         pb_ratio=_optional_money(company.pb_ratio),
         roe_pct=_optional_money(company.roe_pct),
         dividend_yield_pct=_optional_money(company.dividend_yield_pct),
-        last_price=_money(_as_decimal(company.last_price) or Decimal("0")),
-        change_pct=_money(_as_decimal(company.change_pct) or Decimal("0")),
+        last_price=quote.price,
+        change_pct=quote.change_pct,
         week_52_high=_optional_money(company.week_52_high),
         week_52_low=_optional_money(company.week_52_low),
     )
@@ -95,7 +119,7 @@ def get_company_profile(
     exchange: Exchange | None = None,
 ) -> CompanyProfileResponse:
     company = _resolve_company(db, symbol=symbol, exchange=exchange)
-    return _profile_from_model(company)
+    return _profile_from_model(company, _company_quote(db, company))
 
 
 def get_company_history(
@@ -132,8 +156,12 @@ def get_company_history(
         for row in rows
     ]
 
+    quote = _company_quote(db, company)
     return CompanyHistoryResponse(
-        is_simulated=True,
-        company=_profile_from_model(company),
+        is_simulated=provenance_is_simulated(
+            rows,
+            [quote.is_simulated],
+        ),
+        company=_profile_from_model(company, quote),
         history=history,
     )

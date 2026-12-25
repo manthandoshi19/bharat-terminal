@@ -144,3 +144,21 @@ export function ProtectedRoute() {
 
   return <Outlet />
 }
+
+export function PublicOnlyRoute() {
+  const { isAuthenticated, isInitializing } = useAuth()
+
+  if (isInitializing) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-canvas font-mono text-xs text-secondary">
+        RESTORING SESSION...
+      </div>
+    )
+  }
+
+  if (isAuthenticated) {
+    return <Navigate to="/dashboard" replace />
+  }
+
+  return <Outlet />
+}

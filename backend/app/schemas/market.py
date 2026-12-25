@@ -41,7 +41,7 @@ class MarketMover(BaseModel):
 
 
 class MarketDashboardResponse(BaseModel):
-    is_simulated: bool = True
+    is_simulated: bool
     indices: list[MarketIndexSummary]
     sectors: list[SectorOverview] = Field(default_factory=list)
     top_gainers: list[MarketMover] = Field(default_factory=list)
@@ -57,6 +57,6 @@ class IndexHistoryBar(BaseModel):
 
 
 class IndexHistoryResponse(BaseModel):
-    is_simulated: bool = True
+    is_simulated: bool
     index: MarketIndexSummary
     history: list[IndexHistoryBar] = Field(default_factory=list)

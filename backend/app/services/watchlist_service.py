@@ -5,11 +5,18 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.db import ownership
+from app.db.transaction import session_transaction
 from app.models.company import Company
+from app.models.price_history import PriceHistory
 from app.models.watchlist import Watchlist, WatchlistItem
 from app.schemas.watchlist import (
     WatchlistItemResponse,
     WatchlistResponse,
+)
+from app.services.quote_service import (
+    LatestQuote,
+    fetch_recent_closes,
+    resolve_latest_quote,
 )
 
 _MAX_WATCHLIST_NAME_LENGTH = 80
@@ -77,6 +84,7 @@ def _to_watchlist_response(
 def _to_item_response(
     item: WatchlistItem,
     company: Company,
+    quote: LatestQuote,
 ) -> WatchlistItemResponse:
     return WatchlistItemResponse(
         id=item.id,
@@ -85,10 +93,10 @@ def _to_item_response(
         symbol=company.symbol,
         name=company.name,
         exchange=company.exchange,
-        last_price=company.last_price,
-        change_pct=company.change_pct,
+        last_price=quote.price,
+        change_pct=quote.change_pct,
         added_at=item.added_at,
-        is_simulated=True,
+        is_simulated=quote.is_simulated,
     )
 
 
@@ -135,14 +143,14 @@ def create_user_watchlist(
 
     watchlist = Watchlist(user_id=user_id, name=normalized_name)
     try:
-        db.add(watchlist)
-        db.commit()
+        with session_transaction(db):
+            db.add(watchlist)
+            db.flush()
+            response = _to_watchlist_response(db, watchlist)
     except IntegrityError as exc:
-        db.rollback()
         raise WatchlistNameConflictError from exc
 
-    db.refresh(watchlist)
-    return _to_watchlist_response(db, watchlist)
+    return response
 
 
 def rename_user_watchlist(
@@ -167,15 +175,15 @@ def rename_user_watchlist(
     if conflict is not None:
         raise WatchlistNameConflictError
 
-    watchlist.name = normalized_name
     try:
-        db.commit()
+        with session_transaction(db):
+            watchlist.name = normalized_name
+            db.flush()
+            response = _to_watchlist_response(db, watchlist)
     except IntegrityError as exc:
-        db.rollback()
         raise WatchlistNameConflictError from exc
 
-    db.refresh(watchlist)
-    return _to_watchlist_response(db, watchlist)
+    return response
 
 
 def delete_user_watchlist(
@@ -187,8 +195,8 @@ def delete_user_watchlist(
     watchlist = ownership.get_watchlist(db, user_id, watchlist_id)
     if watchlist is None:
         raise WatchlistNotFoundError
-    db.delete(watchlist)
-    db.commit()
+    with session_transaction(db):
+        db.delete(watchlist)
 
 
 def list_owned_watchlist_items(
@@ -211,7 +219,22 @@ def list_owned_watchlist_items(
         )
         .order_by(WatchlistItem.id.asc())
     ).all()
-    return [_to_item_response(item, company) for item, company in rows]
+    price_closes = fetch_recent_closes(
+        db,
+        history_model=PriceHistory,
+        owner_column=PriceHistory.company_id,
+        owner_ids=[company.id for _, company in rows],
+    )
+    responses: list[WatchlistItemResponse] = []
+    for item, company in rows:
+        quote = resolve_latest_quote(
+            stored_price=company.last_price,
+            stored_change_pct=company.change_pct,
+            stored_is_simulated=bool(company.is_simulated),
+            recent_closes=price_closes.get(company.id, ()),
+        )
+        responses.append(_to_item_response(item, company, quote))
+    return responses
 
 
 def add_company_to_watchlist(
@@ -240,14 +263,25 @@ def add_company_to_watchlist(
 
     item = WatchlistItem(watchlist_id=watchlist.id, company_id=company.id)
     try:
-        db.add(item)
-        db.commit()
+        with session_transaction(db):
+            db.add(item)
+            db.flush()
+            quote = resolve_latest_quote(
+                stored_price=company.last_price,
+                stored_change_pct=company.change_pct,
+                stored_is_simulated=bool(company.is_simulated),
+                recent_closes=fetch_recent_closes(
+                    db,
+                    history_model=PriceHistory,
+                    owner_column=PriceHistory.company_id,
+                    owner_ids=[company.id],
+                ).get(company.id, ()),
+            )
+            response = _to_item_response(item, company, quote)
     except IntegrityError as exc:
-        db.rollback()
         raise DuplicateWatchlistItemError from exc
 
-    db.refresh(item)
-    return _to_item_response(item, company)
+    return response
 
 
 def remove_watchlist_item(
@@ -268,5 +302,5 @@ def remove_watchlist_item(
     )
     if item is None:
         raise WatchlistItemNotFoundError
-    db.delete(item)
-    db.commit()
+    with session_transaction(db):
+        db.delete(item)

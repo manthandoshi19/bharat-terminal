@@ -326,7 +326,9 @@ def test_dashboard_handles_missing_and_partial_history_safely(
     indices = {item["symbol"]: item for item in body["indices"]}
     assert _dec(indices["NIFTY50"]["last_value"]) == Decimal("123.45")
     assert _dec(indices["NIFTY50"]["change_pct"]) == Decimal("1.25")
-    assert _dec(indices["SENSEX"]["last_value"]) == Decimal("460.00")
+    # Insufficient history falls back to the paired stored snapshot; never mix
+    # one historical close with the stored percentage change.
+    assert _dec(indices["SENSEX"]["last_value"]) == Decimal("456.78")
     assert _dec(indices["SENSEX"]["change_pct"]) == Decimal("-0.50")
 
     movers = {
@@ -335,7 +337,7 @@ def test_dashboard_handles_missing_and_partial_history_safely(
     }
     assert _dec(movers["NOHIST"]["last_price"]) == Decimal("50.00")
     assert _dec(movers["NOHIST"]["change_pct"]) == Decimal("-2.50")
-    assert _dec(movers["ONEHIST"]["last_price"]) == Decimal("60.00")
+    assert _dec(movers["ONEHIST"]["last_price"]) == Decimal("50.00")
     assert _dec(movers["ONEHIST"]["change_pct"]) == Decimal("0.00")
 
 
@@ -371,8 +373,8 @@ def test_index_history_returns_ascending_bars_and_index_info(
     assert body["is_simulated"] is True
     assert body["index"]["symbol"] == "NIFTY50"
     assert body["index"]["name"] == "NIFTY 50"
-    assert _dec(body["index"]["last_value"]) == Decimal("25000.00")
-    assert _dec(body["index"]["change_pct"]) == Decimal("0.75")
+    assert _dec(body["index"]["last_value"]) == Decimal("104.00")
+    assert _dec(body["index"]["change_pct"]) == Decimal("0.97")
     history = body["history"]
     assert len(history) == 3
     assert [bar["date"] for bar in history] == [

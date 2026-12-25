@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import sqlite3
+
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -10,6 +12,7 @@ from app.core.security import (
     needs_rehash,
     verify_password,
 )
+from app.db.transaction import session_transaction
 from app.models.user import User, normalize_email
 
 # Precomputed valid Argon2id hash used only to equalize verification work for
@@ -23,6 +26,16 @@ class EmailAlreadyRegisteredError(Exception):
 
 class InvalidCredentialsError(Exception):
     """Raised when login credentials do not match an active account."""
+
+
+def _is_email_conflict(exc: IntegrityError) -> bool:
+    # Only the email constraint represents a registration race.
+    cause = exc.orig
+    if isinstance(cause, sqlite3.IntegrityError):
+        return cause.args == ("UNIQUE constraint failed: users.email",)
+    state = getattr(cause, "sqlstate", None) or getattr(cause, "pgcode", None)
+    diag = getattr(cause, "diag", None)
+    return state == "23505" and getattr(diag, "constraint_name", None) == "uq_users_email"
 
 
 def register_user(
@@ -46,13 +59,14 @@ def register_user(
     )
 
     try:
-        db.add(user)
-        db.commit()
+        with session_transaction(db):
+            db.add(user)
+            db.flush()
     except IntegrityError as exc:
-        db.rollback()
-        raise EmailAlreadyRegisteredError from exc
+        if not _is_email_conflict(exc):
+            raise
+        raise EmailAlreadyRegisteredError from None
 
-    db.refresh(user)
     return user
 
 
@@ -86,9 +100,8 @@ def login_user(
         raise InvalidCredentialsError
 
     if needs_rehash(user.password_hash):
-        user.password_hash = hash_password(password)
-        db.commit()
-        db.refresh(user)
+        with session_transaction(db):
+            user.password_hash = hash_password(password)
 
     access_token = create_access_token(user.id)
     return user, access_token

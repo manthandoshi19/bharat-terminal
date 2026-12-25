@@ -645,7 +645,8 @@ def test_news_envelope_flag_reflects_returned_records(
     mixed = api_client.get("/api/news", headers=auth_headers)
     assert mixed.status_code == 200
     mixed_body = mixed.json()
-    assert mixed_body["is_simulated"] is False
+    # Any simulated record in a mixed page keeps the simulated envelope flag.
+    assert mixed_body["is_simulated"] is True
     items_by_id = {item["id"]: item for item in mixed_body["items"]}
     assert items_by_id[simulated_id]["is_simulated"] is True
     assert items_by_id[non_simulated_id]["is_simulated"] is False
@@ -703,4 +704,5 @@ def test_news_page_beyond_last_page_returns_empty_items(
     assert body["page"] == 5
     assert body["page_size"] == 2
     assert body["items"] == []
-    assert body["is_simulated"] is False
+    # An empty payload must not be presented as live/non-simulated data.
+    assert body["is_simulated"] is True

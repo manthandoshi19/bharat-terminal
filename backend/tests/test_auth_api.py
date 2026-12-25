@@ -247,7 +247,9 @@ def test_me_returns_authenticated_user_without_password_fields(
 def test_me_rejects_missing_malformed_and_expired_tokens(
     auth_client: TestClient,
 ) -> None:
-    secret = settings.jwt_secret_key
+    secret_setting = settings.jwt_secret_key
+    assert secret_setting is not None
+    secret = secret_setting.get_secret_value()
     assert secret
     now = datetime.now(timezone.utc)
     expired_token = jwt.encode(

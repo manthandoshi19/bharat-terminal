@@ -30,7 +30,7 @@ class CompanyScreenerItem(BaseModel):
 
 
 class ScreenerResponse(BaseModel):
-    is_simulated: bool = True
+    is_simulated: bool
     total: int
     page: int
     page_size: int
@@ -38,7 +38,7 @@ class ScreenerResponse(BaseModel):
 
 
 class CompanyProfileResponse(BaseModel):
-    is_simulated: bool = True
+    is_simulated: bool
     id: int
     symbol: str
     name: str
@@ -68,6 +68,6 @@ class CompanyHistoryBar(BaseModel):
 
 
 class CompanyHistoryResponse(BaseModel):
-    is_simulated: bool = True
+    is_simulated: bool
     company: CompanyProfileResponse
     history: list[CompanyHistoryBar] = Field(default_factory=list)

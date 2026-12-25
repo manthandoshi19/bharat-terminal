@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_db
+from app.api.storage import StorageRoute
 from app.core.config import settings
 from app.core.rate_limit import auth_rate_limit
 from app.models.user import User
@@ -15,7 +16,7 @@ from app.services.auth_service import (
     register_user,
 )
 
-router = APIRouter(prefix="/auth", tags=["auth"])
+router = APIRouter(prefix="/auth", tags=["auth"], route_class=StorageRoute)
 
 
 @router.post(
